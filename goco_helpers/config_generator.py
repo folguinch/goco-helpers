@@ -176,20 +176,13 @@ def _convert_to_config(args: argparse.Namespace):
         with filename.open('w') as fl:
             config.write(fl)
 
-def config_gen(args: Optional[List] = None) -> None:
-    """Generate config file from command line arguments."""
-    # Steps
-    steps = [_get_field_data, _convert_to_config]
-
-    # Command line options
-    logfile = datetime.now().isoformat(timespec='milliseconds')
-    logfile = f'debug_config_gen_{logfile}.log'
-    args_parents = [parents.logger(logfile)]
+def get_parser(parents: List, description: str) -> argparse.ArgumentParser:
+    """Generate parser for the main function."""
     parser = argparse.ArgumentParser(
-        description='Configuration file generator',
+        description=description,
         add_help=True,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-        parents=args_parents,
+        parents=parents,
         conflict_handler='resolve',
     )
     parser.add_argument('--outdir', nargs=1, default=[Path('./')],
@@ -207,18 +200,34 @@ def config_gen(args: Optional[List] = None) -> None:
                         help='Find dirty images in directory')
     parser.add_argument('defaults', nargs=1, action=actions.CheckFile,
                         help='Template file name')
-    parser.add_argument('uvdata', nargs='+', action=actions.CheckDir,
-                        help='uv data MS name')
     parser.set_defaults(field_data=None)
 
-    # Check args
-    if args is None:
-        args = sys.argv[1:]
-    args = parser.parse_args(args)
+    return parser
+
+def config_gen(args: Optional[List] = None,
+               parsed_args: Optional[argparse.ArgumentParser]) -> None:
+    """Generate config file from command line arguments."""
+    # Steps
+    steps = [_get_field_data, _convert_to_config]
+
+    # Command line options
+    if parsed_args is None:
+        logfile = datetime.now().isoformat(timespec='milliseconds')
+        logfile = f'debug_config_gen_{logfile}.log'
+        args_parents = [parents.logger(logfile)]
+        description = 'Configuration file generator'
+        parser = get_parser(args_parents, description)
+        parser.add_argument('uvdata', nargs='+', action=actions.CheckDir,
+                            help='uv data MS name')
+
+        # Check args
+        if args is None:
+            args = sys.argv[1:]
+        parsed_args = parser.parse_args(args)
 
     # Run through steps
     for step in steps:
-        step(args)
+        step(parsed_args)
 
 if __name__ == '__main__':
     config_gen(sys.argv[1:])
