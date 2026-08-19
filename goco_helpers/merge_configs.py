@@ -1,5 +1,6 @@
 """Concatenate data and generate a merged configuration file."""
 from typing import Optional, List
+import argparse
 
 from casatasks import concat
 from goco_helpers.config_generator import get_parser, config_gen
