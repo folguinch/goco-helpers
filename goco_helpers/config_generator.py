@@ -171,8 +171,11 @@ def _convert_to_config(args: argparse.Namespace):
         config.read(args.defaults[0])
 
         # Save config
-        outdir = args.outdir[0]
-        filename = outdir / f'{preffix}{field}{suffix}.cfg'
+        if args.output is not None and len(args.field_data) == 1:
+            filename = args.output[0]
+        else:
+            outdir = args.outdir[0]
+            filename = outdir / f'{preffix}{field}{suffix}.cfg'
         with filename.open('w') as fl:
             config.write(fl)
 
