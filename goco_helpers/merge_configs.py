@@ -11,12 +11,12 @@ import goco_helpers.argparse_parents as parents
 
 def _concat_data(args: argparse.Namespace):
     uvdata = [str(uv) for uv in args.input_uvdata]
-    concatvis = str(args.output_uvdata)
-    if  args.output_uvdata.exists():
+    concatvis = str(args.output_uvdata[0])
+    if  args.output_uvdata[0].exists():
         raise ValueError(f'{concatvis} already created')
     concat(uvdata, concatvis=concatvis)
 
-    args.uvdata = args.output_uvdata
+    args.uvdata = args.output_uvdata[0]
 
 def _generate_config(args: argparse.Namespace):
     config_gen(parsed_args=args)
