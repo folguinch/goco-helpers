@@ -16,7 +16,7 @@ def _concat_data(args: argparse.Namespace):
         raise ValueError(f'{concatvis} already created')
     concat(uvdata, concatvis=concatvis)
 
-    args.uvdata = args.output_uvdata[0]
+    args.uvdata = args.output_uvdata
 
 def _generate_config(args: argparse.Namespace):
     config_gen(parsed_args=args)
