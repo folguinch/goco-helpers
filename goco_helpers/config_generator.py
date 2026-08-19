@@ -205,7 +205,7 @@ def get_parser(parents: List, description: str) -> argparse.ArgumentParser:
     return parser
 
 def config_gen(args: Optional[List] = None,
-               parsed_args: Optional[argparse.ArgumentParser]) -> None:
+               parsed_args: Optional[argparse.ArgumentParser] = None) -> None:
     """Generate config file from command line arguments."""
     # Steps
     steps = [_get_field_data, _convert_to_config]
