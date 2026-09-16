@@ -80,7 +80,7 @@ def spws_per_eb(msname: 'pathlib.Path'):
 
 def masked_spectral_axis(spw: int,
                          flags: List[Tuple[u.Quantity]],
-                         uvdata: 'pathlib.Path') -> npt.ArrayLike[u.Quantity]:
+                         uvdata: 'pathlib.Path') -> npt.ArrayLike:
     """Extract a masked spectral axis in LSRK frame.
 
     Args:
