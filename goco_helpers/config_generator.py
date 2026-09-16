@@ -39,7 +39,8 @@ def generate_config_dict(msname: Path,
 
     It also fills the following optional values:
 
-    - `imaging`: sets `b75` if `analysisUtils` is included in `PYTHONPATH`.
+    - `imaging`: sets `b75` if `analysisUtils` is included in `PYTHONPATH` and
+      set `arrays` with the antenna diameters.
     - `dirty`: fills the image names per spw if `find_dirty` is given.
     
     Args:
@@ -179,13 +180,14 @@ def _convert_to_config(args: argparse.Namespace):
         with filename.open('w') as fl:
             config.write(fl)
 
-def get_parser(parents: List, description: str) -> argparse.ArgumentParser:
+def get_parser(parser_parents: List,
+               description: str) -> argparse.ArgumentParser:
     """Generate parser for the main function."""
     parser = argparse.ArgumentParser(
         description=description,
         add_help=True,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-        parents=parents,
+        parents=parser_parents,
         conflict_handler='resolve',
     )
     parser.add_argument('--outdir', nargs=1, default=[Path('./')],

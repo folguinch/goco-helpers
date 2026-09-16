@@ -296,7 +296,7 @@ def nsigma_tclean(vis: Sequence[Path],
       final threshold (`thresholds`).
     """
     # CLEAN args
-    tclean_args.setdefault('niter', 100000)
+    tclean_args.setdefault('niter', 1000000)
     tclean_args['nsigma'] = nsigma
     clean_imagename = get_clean_imagename(imagename, tclean_args)
 

@@ -14,6 +14,7 @@ import sys
 from casatools import ms, synthesisutils, msmetadata
 import astropy.units as u
 import numpy as np
+import numpy.typing as npt
 try:
     import analysisUtils as au
 except ImportError:
@@ -77,11 +78,19 @@ def spws_per_eb(msname: 'pathlib.Path'):
 
     return spws
 
-def flag_freqs_to_channels(spw: int,
-                           flags: List[Tuple[u.Quantity]],
-                           uvdata: 'pathlib.Path',
-                           invert: bool = False) -> str:
-    """Convert flags in LSRK frequencies to channels."""
+def masked_spectral_axis(spw: int,
+                         flags: List[Tuple[u.Quantity]],
+                         uvdata: 'pathlib.Path') -> npt.ArrayLike[u.Quantity]:
+    """Extract a masked spectral axis in LSRK frame.
+
+    Args:
+      spw: Spectral window selected.
+      flags: Frequency ranges for flags.
+      uvdata: MS file name.
+
+    Returns:
+      A masked array.
+    """
     # Open with MS tool
     mstool = ms()
     mstool.open(f'{uvdata}')
@@ -98,11 +107,40 @@ def flag_freqs_to_channels(spw: int,
         freqs = np.ma.masked_where((freqs>=freq_low) & (freqs<=freq_high),
                                    freqs)
 
-    # Convert to indices
+    return freqs
+
+def flag_freqs_to_channels(spw: int,
+                           flags: List[Tuple[u.Quantity]],
+                           uvdata: 'pathlib.Path',
+                           invert: bool = False) -> str:
+    """Convert flags in LSRK frequencies to channels.
+
+    Extracts the spectral axis from the `uvdata` in LSRK frame for a given
+    `spw` and then masks all the frequency ranges in `flags`. If `invert` is
+    specified the mask is inverted (i.e. the frequency ranges represent valid
+    data). 
+
+    The frequency ranges are converted to masked channels in CASA format.
+
+    Args:
+      spw: Spectral window selected.
+      flags: Frequency ranges for flags.
+      uvdata: MS file name.
+      invert: Optional. Invert channel selection.
+
+    Returns:
+      A string with the selected channel ranges in CASA format.
+    """
+    # Get masked frequencies
+    freqs = masked_spectral_axis(spw, flags, uvdata)
+
+    # Invert selection
     if invert:
         clumps = np.ma.clump_unmasked(freqs)
     else:
         clumps = np.ma.clump_masked(freqs)
+
+    # Convert to indices
     spw_flags = []
     for clump in clumps:
         spw_flags.append(f'{clump.start}~{clump.stop-1}')
@@ -123,10 +161,13 @@ def uvdata_info(msname: 'pathlib.Path', log: Callable = print):
     log(f'Maximum baseline: {max_baseline:.0f}')
 
     # Antenna diameters
-    is12m = all(int(val['value']) == 12
-                for val in metadata.antennadiameter().values())
-    diameter = 12 * u.m if is12m else 7 * u.m
-    log(f'Antennae diameter: {diameter}')
+    diameters = [val['value'] * u.Unit(val['unit'])
+                 for val in metadata.antennadiameter().values()]
+    diameters = tuple(set(diameters))
+    #is12m = all(int(val['value']) == 12
+    #            for val in metadata.antennadiameter().values())
+    #diameter = 12 * u.m if is12m else 7 * u.m
+    log(f'Antennae diameters: {diameters}')
 
     # Info per spw
     nspw = metadata.nspw()
@@ -148,13 +189,13 @@ def uvdata_info(msname: 'pathlib.Path', log: Callable = print):
 
     # Close MS
     mstool.close()
-    return {'max_baseline': max_baseline, 'diameter': diameter,
+    return {'max_baseline': max_baseline, 'diameters': diameters,
             'spw_info': freq_ranges}
 
 def max_chan_width(freq: u.Quantity,
                    diameter: u.Quantity,
                    max_baseline: u.Quantity,
-                   reduction: float = 0.99) -> u.Quantity:
+                   reduction: float = 0.99) -> Tuple[u.Quantity, u.Quantity]:
     """Calculate the maximum channel width.
 
     Given the desired reduction in peak response value, it calculates the
@@ -163,10 +204,10 @@ def max_chan_width(freq: u.Quantity,
     (https://safe.nrao.edu/wiki/pub/Main/RadioTutorial/BandwidthSmearing.pdf).
 
     Args:
-      freq: frequency.
-      diameter: antenna diameter.
-      max_baseline: maximum baseline.
-      reduction: optional; reduction in peak response.
+      freq: Frequency.
+      diameter: Antenna diameter.
+      max_baseline: Maximum baseline.
+      reduction: Optional. Reduction in peak response.
 
     Returns:
       Maximum channel width using a Gaussian response.
@@ -228,32 +269,37 @@ def get_widths(msname: Optional['pathlib.Path'] = None,
     """Calculate optimal widths for channel binning.
     
     Values accepted keyword arguments:
-    - `diameter`: antenna diameter.
+    - `diameters`: sequence of antenna diameters.
     - `max_baseline`: longest baseline.
     - `spw_info`: frequency `min` and `max`, and `nchans` per SPW.
 
     Args:
-      msname: optional; MS file name.
-      reduction: optional; reduction in peak response.
-      log: optional; logging function.
-      ms_info: optional; parameters in case `msname` is not given.
+      msname: Optional. MS file name.
+      reduction: Optional. Reduction in peak response.
+      log: Optional. Logging function.
+      ms_info: Optional. Parameters in case `msname` is not given.
     """
     # Get info value
     if msname is not None:
         ms_info = uvdata_info(msname, log=log)
 
     # Extract some quantities
-    diameter = ms_info['diameter']
+    diameters = ms_info['diameters']
     max_baseline = ms_info['max_baseline']
 
     # Iterate over spws
     log(f'Using reduction in peak response: {reduction}')
+    log(f'Using antenna diameter: {min(diameters)}')
     widths = []
     for spw, info in ms_info['spw_info'].items():
         # Get values
-        max_width_min = max_chan_width(info['min'], diameter, max_baseline,
+        max_width_min = max_chan_width(info['min'],
+                                       min(diameters),
+                                       max_baseline,
                                        reduction=reduction)
-        max_width_max = max_chan_width(info['max'], diameter, max_baseline,
+        max_width_max = max_chan_width(info['max'],
+                                       min(diameters),
+                                       max_baseline,
                                        reduction=reduction)
 
         # Log
@@ -287,16 +333,16 @@ def imaging_parameters(msname: Optional['pathlib.Path'] = None,
     """Determine imaging parameters from uv data.
 
     Values accepted for keyword arguments:
-    - `diameter`: antenna diameter.
+    - `diameters`: sequence of antenna diameter.
     - `max_baseline`: longest baseline.
     - `spw_info`: frequency `min` and `max` per SPW.
 
     Args:
       msname: Optional. MS file name.
-      oversample: Optional. number of pixels per beam.
-      pbcoverage: Optional. image size in terms of primary beam size.
-      log: Optional. logging function.
-      ms_info: Optional. parameters in case `msname` is not given.
+      oversample: Optional. Number of pixels per beam.
+      pbcoverage: Optional. Image size in terms of primary beam size.
+      log: Optional. Logging function.
+      ms_info: Optional. Parameters in case `msname` is not given.
     """
     # Get info value
     if msname is not None:
@@ -304,7 +350,7 @@ def imaging_parameters(msname: Optional['pathlib.Path'] = None,
 
     # Get some values
     su = synthesisutils()
-    diameter = ms_info['diameter']
+    diameters = ms_info['diameters']
     max_baseline = ms_info['max_baseline']
 
     # Iterate over spws
@@ -314,7 +360,7 @@ def imaging_parameters(msname: Optional['pathlib.Path'] = None,
     for spw, info in ms_info['spw_info'].items():
         # Get values
         beam = round_sigfig(gaussian_beam(info['max'], max_baseline))
-        pbsize = np.round(gaussian_primary_beam(info['min'], diameter), 1)
+        pbsize = np.round(gaussian_primary_beam(info['min'], min(diameters)), 1)
         pixsize = beam / oversample
         imsize = int(pbsize * pbcoverage / pixsize)
 
@@ -340,6 +386,10 @@ def imaging_parameters(msname: Optional['pathlib.Path'] = None,
     b75 = baseline_percentile(msname, 75)
     if b75 is not None:
         params['b75'] = f'{b75.value:.1f} {b75.unit}'
+
+    # Arrays
+    arrays = [f'{int(val.value)}{val.unit}' for val in diameters]
+    params['arrays'] = ''.join(arrays)
 
     return params
 
