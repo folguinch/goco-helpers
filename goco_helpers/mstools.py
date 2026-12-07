@@ -11,6 +11,7 @@ from datetime import datetime
 import argparse
 import sys
 
+from astropy.time import Time
 from casatools import ms, synthesisutils, msmetadata
 import astropy.units as u
 import numpy as np
@@ -112,7 +113,8 @@ def masked_spectral_axis(spw: int,
 def flag_freqs_to_channels(spw: int,
                            flags: List[Tuple[u.Quantity]],
                            uvdata: 'pathlib.Path',
-                           invert: bool = False) -> str:
+                           invert: bool = False,
+                           extend_to_border: bool = False) -> str:
     """Convert flags in LSRK frequencies to channels.
 
     Extracts the spectral axis from the `uvdata` in LSRK frame for a given
@@ -127,12 +129,21 @@ def flag_freqs_to_channels(spw: int,
       flags: Frequency ranges for flags.
       uvdata: MS file name.
       invert: Optional. Invert channel selection.
+      extend_to_border: Optional. Ensure the borders are masked?
 
     Returns:
       A string with the selected channel ranges in CASA format.
     """
     # Get masked frequencies
     freqs = masked_spectral_axis(spw, flags, uvdata)
+
+    # Check border with a first pass
+    if extend_to_border:
+        clumps = np.ma.clump_masked(freqs)
+        if clumps[0].start != 0:
+            freqs.mask[0:clumps[0].start] = True
+        if clumps[-1].stop != len(freqs):
+            freqs.mask[clumps[-1].stop:len(freqs)]
 
     # Invert selection
     if invert:
@@ -142,8 +153,12 @@ def flag_freqs_to_channels(spw: int,
 
     # Convert to indices
     spw_flags = []
+    min_start = len(freqs)
+    max_stop = 0
     for clump in clumps:
         spw_flags.append(f'{clump.start}~{clump.stop-1}')
+        min_start = min(min_start, clump.start)
+        max_stop = max(max_stop, clump.stop)
 
     return ';'.join(spw_flags)
 
@@ -191,6 +206,32 @@ def uvdata_info(msname: 'pathlib.Path', log: Callable = print):
     mstool.close()
     return {'max_baseline': max_baseline, 'diameters': diameters,
             'spw_info': freq_ranges}
+
+def write_history(msname: 'pathlib.Path', message: str, origin: str = 'goco'):
+    """Write message to MS history."""
+    # Open history table and add one row
+    tb = table()
+    tb.open(f'{msname}/HISTORY', nomodify=False)
+    row = tb.nrows()
+    tb.addrows(1)
+
+    # Time
+    mjd_seconds = Time.now().mjd * 86400.0
+
+    # Write data
+    tb.putcell('TIME', row, mjd_seconds)
+    tb.putcell('OBSERVATION_ID', row, 0)
+    tb.putcell('MESSAGE', row, message)
+    tb.putcell('PRIORITY', row, 'INFO')
+    tb.putcell('ORIGIN', row, origin)
+    tb.putcell('OBJECT_ID', row, 0)
+    tb.putcell('APPLICATION', row, 'python')
+    tb.putcell('CLI_COMMAND', row, [''])
+    tb.putcell('APP_PARAMS', row, [''])
+    
+    # Save and close
+    tb.flush()
+    tb.close()
 
 def max_chan_width(freq: u.Quantity,
                    diameter: u.Quantity,

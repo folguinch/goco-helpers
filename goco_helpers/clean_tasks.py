@@ -8,7 +8,7 @@ import subprocess
 
 from astropy.io import fits
 from astropy.stats import mad_std
-from casatasks import tclean, exportfits #, imsubimage
+from casatasks import tclean, exportfits, imhistory
 import astropy.units as u
 #from casatools import image
 import numpy as np
@@ -47,20 +47,20 @@ def get_tclean_params(
                                   'noisethreshold', 'sidelobethreshold',
                                   'lownoisethreshold', 'minbeamfrac',
                                   'negativethreshold'),
-    int_keys: Sequence[str] = ('niter', 'chanchunks'),
+    int_keys: Sequence[str] = ('niter', 'chanchunks', 'nchan'),
     bool_keys: Sequence[str] = ('interactive', 'parallel', 'pbcor',
                                 'perchanweightdensity', 'fastnoise'),
     int_list_keys: Sequence[str] = ('imsize', 'scales'),
-) -> dict:
+) -> Dict:
     """Filter input parameters and convert values to the correct type.
 
     Args:
       config: `ConfigParser` section proxy with input parameters to filter.
-      ignore_keys: optional; tclean parameters to ignore.
-      float_keys: optional; tclean parameters to convert to float.
-      int_keys: optional; tclean parameters to convert to int.
-      bool_keys: optional; tclean parameters to convert to bool.
-      int_list_keys: optional; tclean parameters as list of integers.
+      ignore_keys: Optional. `tclean` parameters to ignore.
+      float_keys: Optional. `tclean` parameters to convert to float.
+      int_keys: Optional. `tclean` parameters to convert to int.
+      bool_keys: Optional. `tclean` parameters to convert to bool.
+      int_list_keys: Optional. `tclean` parameters as list of integers.
     """
     # Get params
     tclean_pars = get_func_params(tclean, config, required_keys=required_keys,
@@ -72,6 +72,146 @@ def get_tclean_params(
         tclean_pars['imsize'] = tclean_pars['imsize'] * 2
 
     return tclean_pars
+
+def get_spectral_config(uvdata: Sequence[Path],
+                        spws: str,
+                        width: Optional[str] = None,
+                        start: Optional[str] = None,
+                        nchan: Optional[int] = None,
+                        log: Callable = print) -> Dict:
+    """Find the common range for the same spw in different EBs.
+
+    This function looks for a common starting and ending channels between all
+    the `spws`. The common values correspond to the maximum starting,
+    minimum ending and maximum width values between all `spws`. Then they are
+    compared to the input parameters following these conditions:
+
+    - If only one `spw` is requested, the input values of `width`,
+      `start` and `nchan` are returned if they are not `None`.
+    - If `start` is given in channels, the start in spectral units will be
+      `freq[start]` per `spw`.
+    - If `start` is in spectral units and lower than the common start, then it
+      is ignored.
+    - If `nchan` results in an end channel larger than the common ending
+      channel, then it is ignored.
+
+    Args:
+      uvdata: The visibility data.
+      spws: Spectral windows for the freq./vel. range.
+      width: Optional. Channel width.
+      start: Optional. Spectral axis start.
+      nchan: Optional. Number of channels.
+      log: Optional. Logging function.
+
+    Returns:
+      A dictionary with the values for `width`, `start` and `nchan`.
+    """
+    # Normalize input width, start, nchan, and set quantities
+    spec_cfg = {}
+    if width is not None:
+        width_qa = u.Quantity(width)
+        try:
+            spec_cfg['width'] = int(width)
+        except ValueError:
+            spec_cfg['width'] = width
+    else:
+        width_qa = None
+    if start is not None:
+        start_qa = u.Quantity(start)
+        try:
+            spec_cfg['start'] = int(start)
+        except ValueError:
+            spec_cfg['start'] = start
+    else:
+        start_qa = None
+    if nchan is not None:
+        spec_cfg['nchan'] = nchan
+
+    # Check spws
+    spws_split = spws.split(',')
+    if len(spws_split) == 1:
+        return spec_cfg
+
+    # Iterate over uvdata and spws 
+    best_start = 0 * u.Hz
+    best_end = np.inf * u.Hz
+    best_width = 0 * u.Hz
+    for ms, spw in product(uvdata, map(int, spws_split)):
+        # Load ms information
+        log(f'Reading MS information: {ms}')
+        log('-' * 80)
+        mstool = ms()
+        mstool.open(f'{vis}')
+        metadata = mstool.metadata()
+        
+        # Get frequency information
+        log(f'Working on spw: {spw}')
+        freqs = mstool.cvelfreqs(spwids=[spw], outframe='LSRK') * u.Hz
+        ref_freq = metadata.reffreq(spw)
+        ref_freq = ref_freq['m0']['value'] * u.Unit(ref_freq['m0']['unit'])
+        freq_to_vel = u.doppler_radio(ref_freq)
+        if width_qa is not None and width_qa.unit.is_equivalent(u.m/u.s):
+            log(f'Input width: {width_qa.to(u.km/u.s)}')
+            log(f'Reference frequency: {reffreq.to(u.GHz)}')
+            width_hz = width_qa.to(u.kHz, equivalencies=freq_to_vel)
+            width_hz = np.abs(width_hz - ref_freq)
+            log(f'Equivalent width: {width_hz.to(u.kHz)}')
+        elif width_qa is not None and width_qa.unit.is_equivalent(u.Hz):
+            width_hz = np.abs(width_qa)
+            log(f'Input width: {width_hz.to(u.kHz)}')
+        else:
+            if width_qa is not None:
+                width_chan = int(width_qa.value)
+                log(f'Input width in channels: {width_chan}')
+            else:
+                width_chan = 1
+            width_hz = np.abs(freqs[0] - freqs[width_chan])
+            width_hz = width_hz.to(u.kHz)
+            log(f'Width from spectral axis: {width_hz.to(u.kHz)}')
+        best_width = np.max(best_width, width_hz)
+
+        # Get best start
+        log(f'Start frequency LRSK: {np.min(freqs)}')
+        if start_qa is not None and start_qa.unit.is_equivalent(u.m/u.s):
+            log(f'Input start: {start_qa.to(u.km/u.s)}')
+            log(f'Reference frequency: {reffreq.to(u.GHz)}')
+            start_hz = start_qa.to(u.Hz, equivalencies=freq_to_vel)
+            log(f'Equivalent start: {start_hz.to(u.GHz)}')
+            start_hz = np.max(np.min(freqs), start_hz)
+        elif start_qa is not None and start_qa.unit.is_equivalent(u.Hz):
+            start_hz = start_qa
+            log(f'Input start: {width_hz.to(u.kHz)}')
+            start_hz = np.max(np.min(freqs), start_hz)
+        else:
+            if start_qa is not None:
+                start_hz = freqs[int(start_qa.value)]
+                log(f'Selected start: {start_hz}')
+            else:
+                start_hz = np.min(freqs)
+        best_start = np.max(best_start, start_hz)
+
+        # Best end
+        log(f'End frequency LRSK: {np.max(freqs)}')
+        best_end = np.min(best_end, np.max(freqs))
+        
+        # Close
+        mstool.close()
+        log('-' * 80)
+
+    # Log parameters
+    nchan = np.abs(best_end - best_start) / best_width
+    nchan = int(np.floor(nchan.to(1).value))
+    log(f'Best start: {best_start}')
+    log(f'Best end: {best_end}')
+    log(f'Best width: {best_width}')
+    log(f'Number of channels: {nchan}')
+
+    # Set tclean values
+    final_pars = {'width': f'{best_width.value}{best_width.unit}',
+                  'start': f'{best_start.value}{best_start.unit}',
+                  'nchan': nchan}
+
+    return final_pars
 
 def automasking_params(b75: u.Quantity,
                        is_cube: bool,
@@ -193,6 +333,7 @@ def pb_clean(vis: Sequence[Path],
              tclean_nsigma: bool = False,
              log: Callable = print,
              pbmask: float = 0.2,
+             hist_message: Optional[str] = None,
              **tclean_args: Dict) -> Dict:
     """Perform cleaning with a PB mask.
 
@@ -205,6 +346,7 @@ def pb_clean(vis: Sequence[Path],
       tclean_nsigma: Optional. Use `tclean` built-in nsigma?
       log: Optional. Logging function.
       pbmask: Optional. Mask PB limit.
+      hist_message: Optional. Message for the image history.
       tclean_args: Optional. Additional arguments for `tclean`.
 
     Returns:
@@ -215,10 +357,11 @@ def pb_clean(vis: Sequence[Path],
     tclean_args.update(pb_clean_args)
     if tclean_nsigma:
         info = nsigma_tclean(vis, imagename, nproc=nproc, nsigma=nsigma,
-                             log=log, **tclean_args)
+                             hist_message=hist_message, log=log, **tclean_args)
     else:
         info = iter_clean(vis, imagename, nproc=nproc, nsigma=nsigma,
-                          thresh_niter=thresh_niter, log=log, **tclean_args)
+                          thresh_niter=thresh_niter, hist_message=hist_message,
+                          log=log, **tclean_args)
 
     return info
 
@@ -231,8 +374,9 @@ def auto_masking(vis: Sequence[Path],
                  nsigma: float = 3.,
                  thresh_niter: float = 2,
                  tclean_nsigma: bool = False,
+                 hist_message: Optional[str] = None,
                  log: Callable = print,
-                 **tclean_args: dict) -> Dict:
+                 **tclean_args: Dict) -> Dict:
     """Clean images iteratively using CASA auto-masking.
 
     The `b75` parameter (75th percentile baseline) is required to determine the
@@ -250,6 +394,7 @@ def auto_masking(vis: Sequence[Path],
       nsigma: Optional. Noise (rms) level for the threshold.
       thresh_niter: Optional. Number of iteration to perform.
       tclean_nsigma: Optional. Use `tclean` built-in nsigma?
+      hist_message: Optional. Message for the image history.
       log: Optional. Logging function.
       tclean_args: Optional. Additional arguments for `tclean`.
 
@@ -258,20 +403,30 @@ def auto_masking(vis: Sequence[Path],
     """
     # Get auto-masking parameters
     clean_args = {'usemask': 'auto-multithresh'}
+    is_cube = 'cube' in tclean_args.get('specmode', 'mfs')
     if b75 is not None:
-        is_cube = 'cube' in tclean_args.get('specmode', 'mfs')
         clean_args.update(automasking_params(b75, is_cube, is_aca=is_aca,
                                              is_combined=is_combined,
                                              predefined=tclean_args))
+
+    # Get start, nchan and width
+    spectral_cfg = {'width': tclean_args.get('width'),
+                    'start': tclean_args.get('start'),
+                    'nchan': tclean_args.get('nchan')}
+    if is_cube and not all(spectral_cfg.values()):
+        log('Determining optimal start, width, nchan')
+        spectral_cfg = get_spectral_config(vis)
+        clean_args.update(spectral_cfg)
 
     # Clean iteratively
     tclean_args.update(clean_args)
     if tclean_nsigma:
         info = nsigma_tclean(vis, imagename, nproc=nproc, nsigma=nsigma,
-                             log=log, **tclean_args)
+                             hist_message=hist_message, log=log, **tclean_args)
     else:
         info = iter_clean(vis, imagename, nproc=nproc, nsigma=nsigma,
-                          thresh_niter=thresh_niter, log=log, **tclean_args)
+                          thresh_niter=thresh_niter, hist_message=hist_message,
+                          log=log, **tclean_args)
 
     return info
 
@@ -279,6 +434,7 @@ def nsigma_tclean(vis: Sequence[Path],
                   imagename: Path,
                   nproc: int = 1,
                   nsigma: float = 3.,
+                  hist_message: Optional[str] = None,
                   log: Callable = print,
                   **tclean_args: dict) -> Dict:
     """Clean using built-in `tclean` `nsigma` threshold.
@@ -288,6 +444,7 @@ def nsigma_tclean(vis: Sequence[Path],
       imagename: Base name for image name.
       nproc: Optional. Number of parallel processes.
       nsigma: Optional. Noise (rms) level for the threshold.
+      hist_message: Optional. Message for the image history.
       log: Optional. Logging function.
       tclean_args: Optional. Additional arguments for `tclean`.
 
@@ -300,10 +457,21 @@ def nsigma_tclean(vis: Sequence[Path],
     tclean_args['nsigma'] = nsigma
     clean_imagename = get_clean_imagename(imagename, tclean_args)
 
-    # Clean and export
+    # Clean
     if 'threshold' in tclean_args:
         del tclean_args['threshold']
     tclean_parallel(vis, imagename, nproc, tclean_args, log=log)
+
+    # Add history
+    if hist_message is not None:
+        imhistory(
+            imagename=f'{clean_imagename}',
+            mode='append',
+            origin=os.path.basename(__file__),
+            message=hist_message
+        )
+
+    # Export to fits
     fitsimage = clean_imagename.with_suffix('.final.image.fits')
     exportfits(imagename=f'{clean_imagename}', fitsimage=f'{fitsimage}',
                overwrite=True)
@@ -330,6 +498,7 @@ def iter_clean(vis: Sequence[Path],
                nproc: int = 1,
                nsigma: float = 3.,
                thresh_niter: float = 2,
+               hist_message: Optional[str] = None,
                log: Callable = print,
                **tclean_args: dict) -> Dict:
     """Clean visibilities iteratively.
@@ -343,6 +512,7 @@ def iter_clean(vis: Sequence[Path],
       nproc: Optional. Number of parallel processes.
       nsigma: Optional. Noise (rms) level for the threshold.
       thresh_niter: Optional. Number of iteration to perform.
+      hist_message: Optional. Message for the image history.
       log: Optional. Logging function.
       tclean_args: Optional. Additional arguments for `tclean`.
 
@@ -389,6 +559,17 @@ def iter_clean(vis: Sequence[Path],
     # Final run
     tclean_args['niter'] = niter
     tclean_parallel(vis, imagename, nproc, tclean_args, log=log)
+
+    # Add history
+    if hist_message is not None:
+        imhistory(
+            imagename=f'{clean_imagename}',
+            mode='append',
+            origin=os.path.basename(__file__),
+            message=hist_message
+        )
+
+    # Export to fits
     fitsimage = clean_imagename.with_suffix('.final.image.fits')
     exportfits(imagename=f'{clean_imagename}', fitsimage=f'{fitsimage}',
                overwrite=True)
