@@ -12,7 +12,7 @@ import argparse
 import sys
 
 from astropy.time import Time
-from casatools import ms, synthesisutils, msmetadata
+from casatools import ms, synthesisutils, msmetadata, table
 import astropy.units as u
 import numpy as np
 import numpy.typing as npt
