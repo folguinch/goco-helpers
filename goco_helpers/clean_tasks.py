@@ -415,7 +415,12 @@ def auto_masking(vis: Sequence[Path],
                     'nchan': tclean_args.get('nchan')}
     if is_cube and not all(spectral_cfg.values()):
         log('Determining optimal start, width, nchan')
-        spectral_cfg = get_spectral_config(vis)
+        spectral_cfg = get_spectral_config(vis,
+                                           tclean_args['spw'],
+                                           width=tclean_args.get('width'),
+                                           start=tclean_args.get('start'),
+                                           nchan=tclean_args.get('nchan'),
+                                           log=log)
         clean_args.update(spectral_cfg)
 
     # Clean iteratively
