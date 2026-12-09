@@ -200,9 +200,14 @@ def get_spectral_config(uvdata: Sequence[Path],
         mstool.close()
         log('-' * 80)
 
-    # Log parameters
+    # Set best parameters
+    best_start = np.ceil(best_start.to(u.Hz)).to(u.GHz)
+    best_end = np.floor(best_end.to(u.Hz)).to(u.GHz)
+    best_width = np.ceil(best_width.to(u.Hz)).to(u.kHz)
     nchan = np.abs(best_end - best_start) / best_width
     nchan = int(np.floor(nchan.to(1).value))
+
+    # Log parameters
     log(f'Best start: {best_start}')
     log(f'Best end: {best_end}')
     log(f'Best width: {best_width}')
