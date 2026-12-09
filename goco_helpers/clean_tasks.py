@@ -10,6 +10,7 @@ import subprocess
 from astropy.io import fits
 from astropy.stats import mad_std
 from casatasks import tclean, exportfits, imhistory
+from casatools import ms
 import astropy.units as u
 #from casatools import image
 import numpy as np
@@ -137,7 +138,7 @@ def get_spectral_config(uvdata: Sequence[Path],
     best_start = 0 * u.Hz
     best_end = np.inf * u.Hz
     best_width = 0 * u.Hz
-    for ms, spw in product(uvdata, map(int, spws_split)):
+    for vis, spw in product(uvdata, map(int, spws_split)):
         # Load ms information
         log(f'Reading MS information: {ms}')
         log('-' * 80)
