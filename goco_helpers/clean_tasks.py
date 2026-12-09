@@ -2,6 +2,7 @@
 from typing import Callable, Sequence, Dict, Tuple, Optional
 from datetime import datetime
 from pathlib import Path
+from itertools import product
 import json
 import os
 import subprocess
