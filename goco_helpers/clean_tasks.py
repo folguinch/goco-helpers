@@ -170,7 +170,7 @@ def get_spectral_config(uvdata: Sequence[Path],
             width_hz = np.abs(freqs[0] - freqs[width_chan])
             width_hz = width_hz.to(u.kHz)
             log(f'Width from spectral axis: {width_hz.to(u.kHz)}')
-        best_width = np.max(best_width, width_hz)
+        best_width = max(best_width, width_hz)
 
         # Get best start
         log(f'Start frequency LRSK: {np.min(freqs)}')
@@ -179,22 +179,22 @@ def get_spectral_config(uvdata: Sequence[Path],
             log(f'Reference frequency: {reffreq.to(u.GHz)}')
             start_hz = start_qa.to(u.Hz, equivalencies=freq_to_vel)
             log(f'Equivalent start: {start_hz.to(u.GHz)}')
-            start_hz = np.max(np.min(freqs), start_hz)
+            start_hz = max(np.min(freqs), start_hz)
         elif start_qa is not None and start_qa.unit.is_equivalent(u.Hz):
             start_hz = start_qa
             log(f'Input start: {width_hz.to(u.kHz)}')
-            start_hz = np.max(np.min(freqs), start_hz)
+            start_hz = max(np.min(freqs), start_hz)
         else:
             if start_qa is not None:
                 start_hz = freqs[int(start_qa.value)]
                 log(f'Selected start: {start_hz}')
             else:
                 start_hz = np.min(freqs)
-        best_start = np.max(best_start, start_hz)
+        best_start = max(best_start, start_hz)
 
         # Best end
         log(f'End frequency LRSK: {np.max(freqs)}')
-        best_end = np.min(best_end, np.max(freqs))
+        best_end = min(best_end, np.max(freqs))
         
         # Close
         mstool.close()
